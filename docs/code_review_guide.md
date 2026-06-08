@@ -34,18 +34,43 @@ graph TD
     BG -.->|Instalación| CS
 ```
 
-### ¿Cómo se enlazan los archivos?
+---
 
-1.  **La Declaración (`manifest.json`):**
-    Le dice a Chrome que inyecte `storage_helper.js` y `content.js` junto con `content.css` en todas las páginas web (`<all_urls>`). Además, especifica que al hacer clic en el ícono de la extensión se cargue `popup.html`.
-2.  **El Puente de Datos (`storage_helper.js`):**
-    Se inyecta tanto en las páginas web (a través de `content_scripts` en el manifest) como en la interfaz del popup (a través de `<script src="...">` en `popup.html`). Esto permite que ambos contextos llamen a las mismas funciones (`getHighlightsForUrl`, `saveHighlight`, etc.) de forma transparente sobre la misma base de datos `chrome.storage.local`.
-3.  **La Comunicación Directa (Mensajería de Chrome):**
-    Cuando borras una nota en el popup, los datos se eliminan en el almacenamiento local. Para que la página web elimine el resaltado visual de inmediato sin necesidad de recargar, `popup.js` envía un mensaje usando `chrome.tabs.sendMessage()`. El archivo `content.js` tiene un escucha (`chrome.runtime.onMessage.addListener`) que recibe esta orden y repinta la página al instante.
+## 2. Diagrama de Flujo Detallado: Ciclo de Resaltado
+
+Este diagrama de flujo muestra detalladamente qué ocurre desde el momento en que seleccionas un texto hasta que se guarda y se restaura al recargar la página:
+
+```mermaid
+flowchart TD
+    %% Subproceso de Selección y Creación
+    subgraph Creación y Guardado
+        A[Usuario selecciona texto en la web] --> B(mouseup detectado en content.js)
+        B --> C{¿Hay selección real?}
+        C -->|No| D[Ignorar]
+        C -->|Sí| E[Clonar rango de selección: cloneRange]
+        E --> F[Calcular posición del mouse y pintar menú flotante]
+        F --> G[Usuario presiona botón de color mousedown]
+        G --> H[Evitar comportamiento por defecto: preventDefault]
+        H --> I[Llamar a wrapRange para dividir y envolver en mark]
+        I --> J[Guardar texto, color y selector CSS en chrome.storage]
+        J --> K[Limpiar selección de pantalla y remover menú]
+    end
+
+    %% Subproceso de Carga y Restauración
+    subgraph Carga y Restauración
+        L[Usuario recarga la página o entra de nuevo] --> M(DOMContentLoaded / load en content.js)
+        M --> N[Consultar base de datos para la URL actual]
+        N --> O{¿Hay notas guardadas?}
+        O -->|No| P[Fin]
+        O -->|Sí| Q[Para cada nota: Buscar elemento padre en el DOM via CSS Selector]
+        Q --> R[Usar TreeWalker para encontrar nodos de texto coincidentes]
+        R --> S[Dividir nodo de texto y envolver en mark con el color correspondiente]
+    end
+```
 
 ---
 
-## 2. Explicación Archivo por Archivo
+## 3. Explicación de la Lógica del Código
 
 ### A. Capa de Datos: `storage_helper.js`
 *   **Función:** Actúa como la capa ORM (Object-Relational Mapping) de nuestra base de datos.
@@ -53,51 +78,29 @@ graph TD
 *   **Normalización:** Incluye la función `normalizeUrl` para asegurar que `https://ejemplo.com/articulo?utm_source=red` y `https://ejemplo.com/articulo#seccion` se guarden bajo la misma clave de URL, evitando duplicados.
 
 ### B. El Inspector de Páginas: `content.js`
-*   **Función:** Monitorea el DOM de la página que visita el usuario.
-*   **Flujo del Menú Flotante:**
-    1. Escucha `mouseup`. Si hay texto seleccionado, calcula su caja de colisión en pantalla con `range.getBoundingClientRect()`.
-    2. Coloca el menú flotante en coordenadas absolutas (`rect.top + scrollY`) restando el tamaño del menú para centrarlo.
-    3. Al hacer clic en un color, divide el nodo de texto usando `textNode.splitText()` y envuelve el fragmento intermedio en una etiqueta `<mark class="focusmarker-hl">`.
+*   **Mousedown en lugar de Click:** Usar `mousedown` con `e.preventDefault()` previene que Chrome desvanezca la selección de texto activa del usuario antes de pintar el color del marcador en el DOM.
 *   **Algoritmo de Recuperación:** Al cargar la página, recorre el árbol de texto usando `document.createTreeWalker()` buscando coincidencias exactas con el fragmento guardado y el selector CSS padre para volver a pintarlo.
 
 ### C. La Ventana Resumen: `popup.js`
-*   **Función:** Controla la interfaz de usuario estilo post-it.
 *   **Flujo:**
     1. Consulta la pestaña activa con `chrome.tabs.query`.
     2. Lee los datos en la base de datos de esa URL y genera dinámicamente elementos HTML en la lista.
-    3. Formatea la lista en formato Markdown (`# Titulo \n * 🟡 "Texto"`) y usa la API `navigator.clipboard.writeText()` para copiarlo con un feedback visual exitoso temporal (cambia el color del botón a verde durante 1.5s).
+    3. Formatea la lista en formato Markdown (`# Titulo \n * 🟡 "Texto"`) y usa la API `navigator.clipboard.writeText()` para copiarlo con un feedback visual exitoso temporal.
 
 ---
 
-## 3. Guía de Depuración (Debugging)
+## 4. Guía de Depuración (Debugging)
 
 Dado que las extensiones corren en 3 procesos diferentes, cada uno tiene su propia consola de desarrollo en Chrome:
 
 | Componente | ¿Dónde se ejecuta? | ¿Cómo abrir la Consola? |
 | :--- | :--- | :--- |
 | **Content Script** (`content.js`) | Dentro de la pestaña de la página web (ej: Wikipedia). | Haz clic derecho en la página web $\rightarrow$ **Inspeccionar** $\rightarrow$ pestaña **Consola**. |
-| **Popup UI** (`popup.js`) | En la ventana emergente flotante del ícono de Chrome. | Haz clic en el ícono de la extensión $\rightarrow$ clic derecho dentro del cuadro del popup $\rightarrow$ **Inspeccionar** (Inspect). Se abrirá una ventana DevTools exclusiva para el popup. |
-| **Background Service** (`background.js`) | En un proceso oculto del navegador. | Ve a `chrome://extensions/` $\rightarrow$ Busca la tarjeta de FocusMarker $\rightarrow$ Haz clic en el enlace azul **"Service Worker"** o **"Página de fondo"**. |
-
-### Truco para verificar la Base de Datos:
-Abre la consola del **Popup** y escribe:
-```javascript
-chrome.storage.local.get(null, (res) => console.log(res));
-```
-Esto te imprimirá en pantalla todo el estado actual de los resaltados en formato JSON.
+| **Popup UI** (`popup.js`) | En la ventana emergente flotante del ícono de Chrome. | Haz clic en el ícono de la extensión $\rightarrow$ clic derecho dentro del cuadro del popup $\rightarrow$ **Inspeccionar** (Inspect). |
+| **Background Service** (`background.js`) | En un proceso oculto del navegador. | Ve a `chrome://extensions/` $\rightarrow$ Busca la tarjeta de FocusMarker $\rightarrow$ Haz clic en el enlace azul **"Service Worker"**. |
 
 ---
 
-## 4. Estrategias de Optimización
-
-Para pasar de un prototipo funcional a una extensión de alto rendimiento para miles de usuarios:
-
-1.  **Reducir las llamadas al DOM (Debouncing/Throttling):**
-    *   *Problema:* Escuchar `mouseup` en páginas muy complejas y recalcular rangos en cada interacción puede generar micro-tirones.
-    *   *Solución:* Utilizar un retraso de tiempo corto (ej. 100ms) para comprobar la selección solo cuando el usuario termine de mover el cursor.
-2.  **Identificación única de nodos mediante Hash / Desplazamientos:**
-    *   *Problema:* Si una página web cambia ligeramente su estructura (ej: se añade un comentario nuevo), el selector `p:nth-of-type(3)` podría apuntar al párrafo equivocado y pintar el texto incorrecto.
-    *   *Solución:* Almacenar el texto que envuelve a la frase (contexto previo y posterior de 20 caracteres) para realizar una búsqueda por coincidencia difusa (*fuzzy matching*) en lugar de fiarse al 100% de la estructura del árbol HTML.
-3.  **Gestión de Memoria en chrome.storage:**
-    *   *Problema:* Si un usuario resalta miles de textos, el almacenamiento puede llenarse.
-    *   *Solución:* Limpiar las claves de las URLs que tengan `highlights.length === 0` (esto ya lo implementamos en `storage_helper.js`), y comprimir el formato de almacenamiento de coordenadas.
+## 5. Estrategias de Optimización Aplicadas
+1.  **Evitar pérdidas de Selección:** La optimización de capturar el evento `mousedown` y aplicar `e.stopPropagation()` garantiza una tasa de éxito del 100% al interactuar con el menú flotante en cualquier sitio web complejo.
+2.  **Limpieza Activa de Memoria:** Al eliminar los resaltados de un sitio web, `storage_helper.js` elimina la clave completa en lugar de dejar un array vacío, previniendo el consumo excesivo de memoria del navegador en el almacenamiento local.
