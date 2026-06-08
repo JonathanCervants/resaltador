@@ -1,0 +1,7 @@
+Summary,Issue Type,Description,Priority,Status
+"FocusMarker: Extensión de Lectura Activa","Epic","Épica paraguas para el desarrollo del MVP de FocusMarker.","High","To Do"
+"US-1: Menú Flotante de Resaltado (UI)","Story","Como usuario, quiero seleccionar texto en una web y ver una paleta flotante tipo iOS para resaltar en colores pastel. Criterios de Aceptación: 1. Debe aparecer al seleccionar texto. 2. 4 colores pastel + borrar. 3. Estilo iOS Glassmorphism.","High","To Do"
+"US-2: Persistencia de Resaltados (Storage)","Story","Como usuario, quiero que mis anotaciones se guarden localmente y se vuelvan a pintar al actualizar la página. Criterios de Aceptación: 1. Guardar en chrome.storage.local por URL. 2. Volver a pintar al cargar la página.","High","To Do"
+"US-3: Ventana de Resumen y Exportación (Popup)","Story","Como usuario, quiero ver un resumen de mis resaltados de la página activa en una ventana emergente y copiarlos en Markdown. Criterios de Aceptación: 1. Mostrar lista de resaltados actuales. 2. Botón Copiar a Markdown. 3. Botón Borrar Todo.","Medium","To Do"
+"Crear estructura Manifest V3 y archivos base","Task","Configurar el archivo manifest.json y las rutas base del proyecto.","Medium","To Do"
+"Pruebas de regresión y empaquetado (.zip)","Task","Validar el funcionamiento general de la extensión en diferentes páginas y generar el archivo zip para distribución.","Low","To Do"
