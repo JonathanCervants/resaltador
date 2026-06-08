@@ -64,7 +64,11 @@ function createFloatingMenu(event, range) {
     const btn = document.createElement("button");
     btn.className = `focusmarker-btn focusmarker-btn-${color}`;
     btn.title = `Resaltar con ${color}`;
-    btn.addEventListener("click", () => applyHighlight(color));
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      applyHighlight(color);
+    });
     floatingMenu.appendChild(btn);
   });
 
@@ -82,7 +86,12 @@ function createFloatingMenu(event, range) {
       <path d="M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45H346.9c25.2 0 46.2-19.7 47.9-45L416 128z"/>
     </svg>
   `;
-  delBtn.addEventListener("click", removeHighlightInSelection);
+  delBtn.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    removeHighlightInSelection();
+  });
+
   floatingMenu.appendChild(delBtn);
 
   document.body.appendChild(floatingMenu);
@@ -117,87 +126,103 @@ function removeMenu() {
  * Aplica el resaltado en pantalla y guarda en la base de datos
  */
 async function applyHighlight(color) {
-  if (!currentSelectionRange) return;
+  try {
+    if (!currentSelectionRange) {
+      console.warn("FocusMarker: No hay un rango de selección activo.");
+      return;
+    }
 
-  const text = currentSelectionRange.toString();
-  const selector = getUniqueSelector(currentSelectionRange.commonAncestorContainer);
+    const text = currentSelectionRange.toString();
+    const selector = getUniqueSelector(currentSelectionRange.commonAncestorContainer);
 
-  // Pintar visualmente
-  wrapRange(currentSelectionRange, color);
+    console.log("FocusMarker: Intentando resaltar texto:", text, "Color:", color);
 
-  // Guardar en chrome.storage
-  await saveHighlight(window.location.href, {
-    text: text,
-    color: color,
-    selector: selector
-  });
+    // Pintar visualmente
+    wrapRange(currentSelectionRange, color);
 
-  // Limpiar selección de usuario en pantalla
-  window.getSelection().removeAllRanges();
-  removeMenu();
+    // Guardar en chrome.storage
+    await saveHighlight(window.location.href, {
+      text: text,
+      color: color,
+      selector: selector
+    });
+
+    console.log("FocusMarker: Resaltado guardado con éxito.");
+
+    // Limpiar selección de usuario en pantalla
+    window.getSelection().removeAllRanges();
+    removeMenu();
+  } catch (error) {
+    console.error("FocusMarker: Error crítico en applyHighlight:", error);
+  }
 }
 
 /**
  * Enuelve nodos de texto del Rango seleccionado
  */
 function wrapRange(range, color) {
-  const startContainer = range.startContainer;
-  const endContainer = range.endContainer;
+  try {
+    const startContainer = range.startContainer;
+    const endContainer = range.endContainer;
 
-  // Caso 1: Todo el texto está en un único nodo
-  if (startContainer === endContainer && startContainer.nodeType === Node.TEXT_NODE) {
-    const textNode = startContainer;
-    const middle = textNode.splitText(range.startOffset);
-    middle.splitText(range.endOffset - range.startOffset);
+    // Caso 1: Todo el texto está en un único nodo
+    if (startContainer === endContainer && startContainer.nodeType === Node.TEXT_NODE) {
+      const textNode = startContainer;
+      const middle = textNode.splitText(range.startOffset);
+      middle.splitText(range.endOffset - range.startOffset);
 
-    const mark = document.createElement("mark");
-    mark.className = `focusmarker-hl focusmarker-hl-${color}`;
-    middle.parentNode.insertBefore(mark, middle);
-    mark.appendChild(middle);
-    return;
-  }
+      const mark = document.createElement("mark");
+      mark.className = `focusmarker-hl focusmarker-hl-${color}`;
+      middle.parentNode.insertBefore(mark, middle);
+      mark.appendChild(middle);
+      return;
+    }
 
-  // Caso 2: Selección multilineal o multielemento (obtener todos los nodos de texto intermedios)
-  const textNodes = [];
-  const walker = document.createTreeWalker(
-    range.commonAncestorContainer,
-    NodeFilter.SHOW_TEXT,
-    {
-      acceptNode: function(node) {
-        if (range.intersectsNode(node)) {
-          return NodeFilter.FILTER_ACCEPT;
+    // Caso 2: Selección multilineal o multielemento (obtener todos los nodos de texto intermedios)
+    const textNodes = [];
+    const walker = document.createTreeWalker(
+      range.commonAncestorContainer,
+      NodeFilter.SHOW_TEXT,
+      {
+        acceptNode: function(node) {
+          if (range.intersectsNode(node)) {
+            return NodeFilter.FILTER_ACCEPT;
+          }
+          return NodeFilter.FILTER_REJECT;
         }
-        return NodeFilter.FILTER_REJECT;
       }
-    }
-  );
+    );
 
-  let currentNode = walker.nextNode();
-  while (currentNode) {
-    textNodes.push(currentNode);
-    currentNode = walker.nextNode();
+    let currentNode = walker.nextNode();
+    while (currentNode) {
+      textNodes.push(currentNode);
+      currentNode = walker.nextNode();
+    }
+
+    textNodes.forEach(node => {
+      let start = 0;
+      let end = node.textContent.length;
+
+      if (node === startContainer) {
+        start = range.startOffset;
+      }
+      if (node === endContainer) {
+        end = range.endOffset;
+      }
+
+      // Dividir y envolver
+      const middle = node.splitText(start);
+      middle.splitText(end - start);
+
+      const mark = document.createElement("mark");
+      mark.className = `focusmarker-hl focusmarker-hl-${color}`;
+      middle.parentNode.insertBefore(mark, middle);
+      mark.appendChild(middle);
+    });
+  } catch (err) {
+    console.error("FocusMarker: Error al envolver el rango en el DOM:", err);
+    throw err; // Re-lanzar para que applyHighlight lo capture
   }
-
-  textNodes.forEach(node => {
-    let start = 0;
-    let end = node.textContent.length;
-
-    if (node === startContainer) {
-      start = range.startOffset;
-    }
-    if (node === endContainer) {
-      end = range.endOffset;
-    }
-
-    // Dividir y envolver
-    const middle = node.splitText(start);
-    middle.splitText(end - start);
-
-    const mark = document.createElement("mark");
-    mark.className = `focusmarker-hl focusmarker-hl-${color}`;
-    middle.parentNode.insertBefore(mark, middle);
-    mark.appendChild(middle);
-  });
 }
 
 /**
